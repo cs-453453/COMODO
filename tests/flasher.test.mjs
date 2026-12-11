@@ -78,3 +78,20 @@ test("rejects unsupported firmware before sending a command", async () => {
   assert.throws(() => validateImage("truncated.bin", new Uint8Array(1024)), /between/);
   assert.equal(device.commands.length, 0);
 });
+
+test("the published COMODO artifact matches its manifest and firmware layout", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { verifyFirmware } = await import("../flasher/firmware.mjs");
+  const folder = new URL("../flasher/firmware/", import.meta.url);
+  const metadata = JSON.parse(await readFile(new URL("manifest.json", folder), "utf8"));
+  const bytes = await readFile(new URL("comodo-ev3.bin", folder));
+
+  await verifyFirmware(metadata, bytes);
+  assert.equal(bytes.readUInt32BE(0x40000), 0xd00dfeed);
+  assert.equal(bytes.readUInt32BE(0x50000), 0x27051956);
+  assert.equal(bytes.readUInt32BE(0x50010), 0xc0008000);
+  assert.equal(bytes.toString("ascii", 0x450000, 0x450004), "hsqs");
+
+  bytes[0x450004] ^= 1;
+  await assert.rejects(verifyFirmware(metadata, bytes), /SHA-256/);
+});

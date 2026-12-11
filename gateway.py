@@ -34,7 +34,7 @@ async def connect(args, port):
         except BaseException:
             sock.close()
             raise
-    return await asyncio.open_connection("127.0.0.1", port)
+    return await asyncio.open_connection(args.ev3_host, port)
 
 
 class Motors:
@@ -293,8 +293,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--nxt", metavar="BLUETOOTH_MAC")
-    target.add_argument("--ev3-port", type=int, metavar="LOCAL_SSH_FORWARD_PORT")
+    target.add_argument("--ev3-port", type=int, metavar="TCP_PORT")
     parser.add_argument("--channel", type=int, default=1, help="NXT RFCOMM channel")
+    parser.add_argument("--ev3-host", default="127.0.0.1", help="EV3 address; use 192.168.77.1 with internal-flash COMODO")
     parser.add_argument("--adapter", default="hci0", help="BlueZ adapter")
     parser.add_argument("--profile", choices=("city", "boost", "spike"), default="city")
     parser.add_argument("--name", default=NAME, help="BLE name for this hub")

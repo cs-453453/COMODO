@@ -13,7 +13,7 @@
     <header>
       <p class="brand">COMODO</p>
       <h1>USB flasher</h1>
-      <p class="intro">Write EV3 firmware directly to internal flash, or restore a LEGO firmware image.</p>
+      <p class="intro">Install COMODO on the EV3’s internal flash over USB, or return to the original LEGO firmware.</p>
     </header>
 
     <section aria-labelledby="device-title">
@@ -39,16 +39,20 @@
       <h2 id="firmware-title">Choose firmware</h2>
       <fieldset id="modes">
         <legend>Action</legend>
-        <label><input type="radio" name="mode" value="restore" checked> Restore original LEGO firmware</label>
+        <label><input type="radio" name="mode" value="install" checked> Install COMODO from GitHub Pages</label>
+        <label><input type="radio" name="mode" value="restore"> Restore original LEGO firmware</label>
         <label><input type="radio" name="mode" value="custom"> Flash an EV3 firmware file</label>
       </fieldset>
-      <p id="restore-help">Use an original LEGO EV3 <code>.bin</code> for your edition. <a href="https://education.lego.com/en-gb/product-resources/mindstorms-ev3/downloads/firmware-update/?domainredir=lego.com">LEGO firmware downloads</a> · <a href="https://ev3manager.education.lego.com/">LEGO EV3 Device Manager</a></p>
-      <p id="custom-help" hidden>Choose a bootloader-ready EV3 <code>.bin</code> from your firmware provider. COMODO’s existing microSD build cannot be flashed here.</p>
-      <label for="image">Firmware file</label>
-      <input id="image" type="file" accept=".bin,application/octet-stream">
-      <p id="detail" class="muted"></p>
+      <p id="install-help">Power off and remove any microSD card before starting. The installer downloads the COMODO image and checks its SHA-256 before writing.</p>
+      <p id="restore-help" hidden>Use an original LEGO EV3 <code>.bin</code> for your edition. <a href="https://education.lego.com/en-gb/product-resources/mindstorms-ev3/downloads/firmware-update/?domainredir=lego.com">LEGO firmware downloads</a> · <a href="https://ev3manager.education.lego.com/">LEGO EV3 Device Manager</a></p>
+      <p id="custom-help" hidden>Choose a bootloader-ready EV3 <code>.bin</code> from your firmware provider.</p>
+      <div id="file-picker" hidden>
+        <label for="image">Firmware file</label>
+        <input id="image" type="file" accept=".bin,application/octet-stream">
+        <p id="detail" class="muted"></p>
+      </div>
       <label class="check"><input id="confirm" type="checkbox"> I have backed up my programs and will keep the EV3 powered and connected during flashing.</label>
-      <button id="flash" type="button" disabled>Restore LEGO firmware</button>
+      <button id="flash" type="button" disabled>Install COMODO</button>
     </section>
 
     <section aria-labelledby="status-title">

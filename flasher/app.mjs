@@ -1,4 +1,5 @@
 import { EV3_BOOT, NXT_BOOT, Ev3Recovery, validateImage } from "./ev3.mjs";
+import { downloadFirmware } from "./firmware.mjs";
 
 const byId = id => document.getElementById(id);
 const model = byId("brick");
@@ -16,16 +17,20 @@ let busy = false;
 let lastPercent = -1;
 
 const isEv3 = () => model.value === "ev3";
-const restoring = () => document.querySelector("input[name=mode]:checked").value === "restore";
+const mode = () => document.querySelector("input[name=mode]:checked").value;
 const report = message => { byId("status").textContent = message; };
 
 function render() {
   byId("ev3-instructions").hidden = !isEv3();
   byId("nxt-instructions").hidden = isEv3();
   byId("firmware").hidden = !isEv3();
-  byId("restore-help").hidden = !restoring();
-  byId("custom-help").hidden = restoring();
-  flash.textContent = restoring() ? "Restore LEGO firmware" : "Flash EV3 firmware";
+  const action = mode();
+  byId("install-help").hidden = action !== "install";
+  byId("restore-help").hidden = action !== "restore";
+  byId("custom-help").hidden = action !== "custom";
+  byId("file-picker").hidden = action === "install";
+  flash.textContent = { install: "Install COMODO", restore: "Restore LEGO firmware",
+    custom: "Flash EV3 firmware" }[action];
   connect.textContent = isEv3() ? "Connect EV3" : "Detect NXT";
   model.disabled = busy || Boolean(connected);
   disconnect.disabled = busy || !connected;
@@ -33,7 +38,7 @@ function render() {
   byId("modes").disabled = busy;
   file.disabled = busy;
   confirm.disabled = busy;
-  flash.disabled = busy || loading || !recovery || !image || !confirm.checked;
+  flash.disabled = busy || loading || !recovery || !confirm.checked || (action !== "install" && !image);
 }
 
 async function closeDevice() {
@@ -118,16 +123,21 @@ disconnect.addEventListener("click", async () => {
 });
 
 flash.addEventListener("click", async () => {
-  if (!recovery || !image || !confirm.checked || busy) return;
-  const operation = restoring() ? "Restore" : "Flash";
-  if (!window.confirm(`${operation} ${image.name} to the EV3’s internal flash?`)) return;
+  const action = mode();
+  if (!recovery || !confirm.checked || busy || (action !== "install" && !image)) return;
+  const label = { install: "Install COMODO", restore: "Restore LEGO firmware",
+    custom: "Flash firmware" }[action];
+  const description = action === "install" ? label : `${label} using ${image.name}`;
+  if (!window.confirm(`${description} to the EV3’s internal flash?`)) return;
   busy = true;
   progress.hidden = false;
   progress.value = 0;
   lastPercent = -1;
   render();
   try {
-    await recovery.flash(image.name, image.bytes, (stage, completed, total) => {
+    if (action === "install") report("Downloading and checking COMODO firmware…");
+    const selected = action === "install" ? await downloadFirmware() : image;
+    await recovery.flash(selected.name, selected.bytes, (stage, completed, total) => {
       const percent = Math.floor(completed / total * 100);
       if (percent !== lastPercent || stage === "Rebooting EV3") {
         progress.value = percent;
