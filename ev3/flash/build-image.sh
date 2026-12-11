@@ -36,6 +36,25 @@ lease_file /run/udhcpd.leases
 pidfile /run/udhcpd.pid
 option subnet 255.255.255.0
 DHCP
+if [ -d "$build/arm-bt" ]; then
+    mkdir "$tmp/packages"
+    for dependency in "$build"/arm-bt/*.deb; do
+        dpkg-deb -x "$dependency" "$tmp/packages"
+    done
+    python3 "$here/stage-bluetooth.py" "$tmp/packages" "$root"
+    mkdir -p "$root/lib/firmware/ti-connectivity" "$root/usr/share/licenses"
+    install -m644 "$build"/arm-bt/TIInit_*.bts "$root/lib/firmware/ti-connectivity/"
+    install -m644 "$build"/arm-bt/LICENCE.ti-connectivity "$root/usr/share/licenses/"
+    install -m755 "$here/bluetooth.sh" "$root/sbin/comodo-bluetooth"
+    "${CROSS_COMPILE:-arm-linux-gnueabi-}gcc" -std=c11 -O2 -Wall -Wextra -Werror \
+        -march=armv5te -mfloat-abi=soft -static -s "$here/nxt-relay.c" -o "$root/sbin/comodo-nxt-relay"
+    printf 'root:x:0:0:root:/:/bin/sh\nmessagebus:x:100:100:DBus:/run/dbus:/bin/false\n' > "$root/etc/passwd"
+    printf 'root:x:0:\nmessagebus:x:100:\n' > "$root/etc/group"
+    ln -s /run/machine-id "$root/etc/machine-id"
+    ln -s /run "$root/var/run"
+    ln -s /run/bluetooth "$root/var/lib/bluetooth"
+    printf '::respawn:/sbin/comodo-nxt-relay\nttyS1::respawn:/usr/bin/bluetoothctl\n' >> "$root/etc/inittab"
+fi
 mksquashfs "$root" "$tmp/rootfs.squashfs" -noappend -all-root -comp xz -processors 2
 python3 "$here/pack.py" "$build/u-boot.bin" "$build/da850-lego-ev3.dtb" "$build/uImage" \
-    "$tmp/rootfs.squashfs" "$destination"
+    "$tmp/rootfs.squashfs" "$destination" "${PYBRICKS_IMAGE:-$here/../../flasher/firmware/pybricks-ev3.bin}"

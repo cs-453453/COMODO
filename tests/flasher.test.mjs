@@ -95,3 +95,17 @@ test("the published COMODO artifact matches its manifest and firmware layout", a
   bytes[0x450004] ^= 1;
   await assert.rejects(verifyFirmware(metadata, bytes), /SHA-256/);
 });
+
+test("the standalone official Pybricks image is also embedded without overlap", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { verifyFirmware } = await import("../flasher/firmware.mjs");
+  const directory = new URL("../flasher/firmware/", import.meta.url);
+  const metadata = JSON.parse(await readFile(new URL("pybricks-ev3.json", directory), "utf8"));
+  const official = await readFile(new URL("pybricks-ev3.bin", directory));
+  await verifyFirmware(metadata, official, "pybricks");
+  const comodo = await readFile(new URL("comodo-ev3.bin", directory));
+  const payload = official.subarray(0x50000);
+  assert.deepEqual(comodo.subarray(0xe60000, 0xe60000 + payload.length), payload);
+  assert.ok(comodo.subarray(0xa00000, 0xac0000).every(byte => byte === 255));
+  await assert.rejects(verifyFirmware(metadata, official), /metadata/);
+});

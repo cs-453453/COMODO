@@ -40,10 +40,12 @@
       <fieldset id="modes">
         <legend>Action</legend>
         <label><input type="radio" name="mode" value="install" checked> Install COMODO from GitHub Pages</label>
+        <label><input type="radio" name="mode" value="pybricks"> Install official Pybricks 4.1.3</label>
         <label><input type="radio" name="mode" value="restore"> Restore original LEGO firmware</label>
         <label><input type="radio" name="mode" value="custom"> Flash an EV3 firmware file</label>
       </fieldset>
-      <p id="install-help">Power off and remove any microSD card before starting. The installer downloads the COMODO image and checks its SHA-256 before writing.</p>
+      <p id="install-help">Power off and remove any microSD card before starting. The installer downloads the COMODO image and checks its SHA-256 before writing. To start the bundled Pybricks mode later, hold Left while turning on the EV3.</p>
+      <p id="pybricks-help" hidden>Installs the unmodified standalone EV3 image from the <a href="https://github.com/pybricks/pybricks-micropython/releases/tag/v4.1.3">official Pybricks release</a>. Use <a href="https://code.pybricks.com/">Pybricks Code</a> after the EV3 starts.</p>
       <p id="restore-help" hidden>Use an original LEGO EV3 <code>.bin</code> for your edition. <a href="https://education.lego.com/en-gb/product-resources/mindstorms-ev3/downloads/firmware-update/?domainredir=lego.com">LEGO firmware downloads</a> · <a href="https://ev3manager.education.lego.com/">LEGO EV3 Device Manager</a></p>
       <p id="custom-help" hidden>Choose a bootloader-ready EV3 <code>.bin</code> from your firmware provider.</p>
       <div id="file-picker" hidden>

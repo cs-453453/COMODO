@@ -11,10 +11,11 @@ REGIONS = (
     ("U-Boot", 0, 0x40000),
     ("device tree", 0x40000, 0x10000),
     ("kernel", 0x50000, 0x400000),
-    ("SquashFS", 0x450000, 0xA00000),
+    ("SquashFS", 0x450000, 0x5B0000),
 )
+PYBRICKS_OFFSET = 0xE60000
 # Round the last region up to the WebHID writer's 128 KiB erase unit.
-IMAGE_SIZE = 0xE60000
+IMAGE_SIZE = 0xF20000
 FILENAME = "comodo-ev3.bin"
 
 
@@ -34,7 +35,7 @@ def validate_kernel(kernel):
         raise ValueError("invalid uImage payload CRC")
 
 
-def build(paths, output):
+def build(paths, output, pybricks_path):
     components = [Path(path).read_bytes() for path in paths]
     for data, (name, _, capacity) in zip(components, REGIONS, strict=True):
         if not 64 <= len(data) <= capacity:
@@ -46,6 +47,14 @@ def build(paths, output):
     image = bytearray(b"\xff") * IMAGE_SIZE
     for data, (_, offset, _) in zip(components, REGIONS, strict=True):
         image[offset:offset + len(data)] = data
+
+    pybricks = Path(pybricks_path).read_bytes()
+    if len(pybricks) != 0x100000:
+        raise ValueError("unexpected Pybricks EV3 image size")
+    payload = pybricks[0x50000:]
+    if payload[:6] != b"\x7fELF\x01\x01" or struct.unpack_from("<H", payload, 18)[0] != 40:
+        raise ValueError("Pybricks EV3 payload is not little-endian ARM ELF")
+    image[PYBRICKS_OFFSET:PYBRICKS_OFFSET + len(payload)] = payload
 
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -65,5 +74,6 @@ if __name__ == "__main__":
     parser.add_argument("components", nargs=4, metavar="COMPONENT",
                         help="U-Boot, device tree, uImage, and SquashFS, in order")
     parser.add_argument("output")
+    parser.add_argument("pybricks")
     args = parser.parse_args()
-    build(args.components, args.output)
+    build(args.components, args.output, args.pybricks)

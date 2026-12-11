@@ -15,9 +15,9 @@ App discovery, BLE registration, motor behavior on real bricks, and first boot o
 
 ## Direct USB installation and stock recovery
 
-The [COMODO USB Flasher](https://cs-453453.github.io/COMODO/) installs an EV3 internal-flash build from GitHub Pages using WebHID in desktop Chrome or Edge. The onboard build provides the EV3 motor endpoint through USB Ethernet. **Restore original LEGO firmware** writes the official LEGO EV3 `.bin` you select. For NXT, the page uses WebUSB for SAM-BA detection and links to the official NXT updater for firmware writes.
+The [COMODO USB Flasher](https://cs-453453.github.io/COMODO/) installs an EV3 internal-flash build from GitHub Pages using WebHID in desktop Chrome or Edge. The onboard build provides the EV3 motor endpoint and multi-NXT relay through USB Ethernet. It also includes a Left-button Pybricks boot mode. The flasher offers the official standalone Pybricks firmware separately. **Restore original LEGO firmware** writes the official LEGO EV3 `.bin` you select. For NXT, the page uses WebUSB for SAM-BA detection and links to the official NXT updater for firmware writes.
 
-See the [internal-flash guide](ev3/flash/README.md) for USB networking, the build recipe, and the feature differences between the internal-flash and microSD builds. The microSD build below remains available for the onboard multi-NXT router and optional legacy EV3 app runtime.
+See the [internal-flash guide](ev3/flash/README.md) for USB networking, the build recipe, and the feature differences between the internal-flash and microSD builds. The microSD build below remains available for the optional legacy EV3 app runtime.
 
 ## EV3 microSD
 

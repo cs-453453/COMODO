@@ -1,6 +1,7 @@
 #!/bin/sh
 # Run on Linux with the build dependencies listed in README.md.
 set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out=${1:?Pass a build directory}
 mkdir -p "$out"
 cd "$out"
@@ -36,7 +37,7 @@ build_kernel() {
         -d USB_MASS_STORAGE -d USB_G_SERIAL -d USB_MIDI_GADGET -d USB_CDC_COMPOSITE \
         -e SQUASHFS -e SQUASHFS_XZ -e USB_ETH -e USB_ETH_RNDIS -d USB_ETH_EEM \
         -e VT -e VT_CONSOLE -e FRAMEBUFFER_CONSOLE -e FONT_8x8 -e LOGO \
-        -e LEGO_SERVO_MOTORS -e KERNEL_XZ -d KERNEL_GZIP
+        -e LEGO_SERVO_MOTORS -e BT_RFCOMM -e KERNEL_XZ -d KERNEL_GZIP
     make olddefconfig
     grep -E '^(CONFIG_BLK_DEV_RAM|CONFIG_SQUASHFS_XZ|CONFIG_USB_ETH|CONFIG_LEGO_DRIVERS)=y$' .config
     for option in BLK_DEV_RAM SQUASHFS_XZ USB_ETH LEGO_DRIVERS; do
@@ -48,6 +49,7 @@ build_kernel() {
 
 build_uboot() {
     extract uboot "https://codeload.github.com/u-boot/u-boot/tar.gz/$boot"
+    python3 "$here/prepare-uboot.py" "$out/uboot"
     cd uboot
     export CROSS_COMPILE=arm-linux-gnueabi-
     make legoev3_defconfig

@@ -29,3 +29,7 @@ fi
 if /bin/busybox udhcpd --help >/dev/null 2>&1 || /bin/busybox --list | /bin/busybox grep -qx udhcpd; then
     /bin/busybox udhcpd /etc/udhcpd.conf
 fi
+
+if [ -x /sbin/comodo-bluetooth ]; then
+    /sbin/comodo-bluetooth >> /dev/console 2>&1 &
+fi

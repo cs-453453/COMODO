@@ -23,6 +23,20 @@ AD_MANAGER = "org.bluez.LEAdvertisingManager1"
 
 
 async def connect(args, port):
+    if args.nxt and args.ev3_relay:
+        address = bytes.fromhex(args.nxt.replace(":", ""))
+        if len(address) != 6 or not 1 <= args.channel <= 30:
+            raise ValueError("Expected an NXT Bluetooth address and channel 1–30")
+        reader, writer = await asyncio.open_connection(args.ev3_relay, 16231)
+        try:
+            writer.write(bytes((1,)) + address + bytes((args.channel,)))
+            await writer.drain()
+            if await asyncio.wait_for(reader.readline(), 6) != b"OK\n":
+                raise OSError("The EV3 could not connect to the NXT")
+        except BaseException:
+            writer.close()
+            raise
+        return reader, writer
     if args.nxt:
         sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
         sock.setblocking(False)
@@ -38,13 +52,19 @@ async def connect(args, port):
 
 
 class Motors:
-    def __init__(self, reader, writer, nxt):
+    def __init__(self, reader, writer, nxt, relay=False):
         self.reader, self.writer, self.nxt = reader, writer, nxt
+        self.relay = relay
         self.deadlines = {}
         self.lock = asyncio.Lock()
 
     async def send(self, port, power):
-        if self.nxt:
+        if self.relay:
+            self.writer.write(struct.pack("Bb", port, power))
+            await self.writer.drain()
+            if await self.reader.readline() != b"OK\n":
+                raise OSError("The EV3 relay rejected the motor command")
+        elif self.nxt:
             self.writer.write(output_command(port, power))
             await self.writer.drain()
             size, = struct.unpack("<H", await self.reader.readexactly(2))
@@ -205,7 +225,7 @@ async def run(args):
         endpoints = [args.ev3_port, args.port_b_endpoint or args.ev3_port]
         for endpoint in dict.fromkeys(endpoints):
             reader, writer = await connect(args, endpoint)
-            motors = Motors(reader, writer, bool(args.nxt))
+            motors = Motors(reader, writer, bool(args.nxt), bool(args.ev3_relay))
             motors_by_endpoint[endpoint] = motors
             watchdogs.append(asyncio.create_task(motors.watchdog()))
 
@@ -295,6 +315,7 @@ if __name__ == "__main__":
     target.add_argument("--nxt", metavar="BLUETOOTH_MAC")
     target.add_argument("--ev3-port", type=int, metavar="TCP_PORT")
     parser.add_argument("--channel", type=int, default=1, help="NXT RFCOMM channel")
+    parser.add_argument("--ev3-relay", metavar="HOST", help="route --nxt through an internal-flash COMODO EV3")
     parser.add_argument("--ev3-host", default="127.0.0.1", help="EV3 address; use 192.168.77.1 with internal-flash COMODO")
     parser.add_argument("--adapter", default="hci0", help="BlueZ adapter")
     parser.add_argument("--profile", choices=("city", "boost", "spike"), default="city")
@@ -303,6 +324,8 @@ if __name__ == "__main__":
     parser.add_argument("--motor-a", type=int, choices=range(4), default=0, help="physical output for hub A")
     parser.add_argument("--motor-b", type=int, choices=range(4), default=1, help="physical output for hub B")
     args = parser.parse_args()
+    if args.ev3_relay and not args.nxt:
+        parser.error("--ev3-relay requires --nxt")
     if args.nxt and (args.port_b_endpoint or 3 in (args.motor_a, args.motor_b)):
         parser.error("direct NXT mode supports only physical outputs 0 through 2")
     if args.port_b_endpoint in (None, args.ev3_port) and args.motor_a == args.motor_b:

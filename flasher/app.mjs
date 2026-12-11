@@ -17,6 +17,7 @@ let busy = false;
 let lastPercent = -1;
 
 const isEv3 = () => model.value === "ev3";
+const hosted = choice => choice === "install" || choice === "pybricks";
 const mode = () => document.querySelector("input[name=mode]:checked").value;
 const report = message => { byId("status").textContent = message; };
 
@@ -26,10 +27,11 @@ function render() {
   byId("firmware").hidden = !isEv3();
   const action = mode();
   byId("install-help").hidden = action !== "install";
+  byId("pybricks-help").hidden = action !== "pybricks";
   byId("restore-help").hidden = action !== "restore";
   byId("custom-help").hidden = action !== "custom";
-  byId("file-picker").hidden = action === "install";
-  flash.textContent = { install: "Install COMODO", restore: "Restore LEGO firmware",
+  byId("file-picker").hidden = hosted(action);
+  flash.textContent = { install: "Install COMODO", pybricks: "Install Pybricks", restore: "Restore LEGO firmware",
     custom: "Flash EV3 firmware" }[action];
   connect.textContent = isEv3() ? "Connect EV3" : "Detect NXT";
   model.disabled = busy || Boolean(connected);
@@ -38,7 +40,7 @@ function render() {
   byId("modes").disabled = busy;
   file.disabled = busy;
   confirm.disabled = busy;
-  flash.disabled = busy || loading || !recovery || !confirm.checked || (action !== "install" && !image);
+  flash.disabled = busy || loading || !recovery || !confirm.checked || (!hosted(action) && !image);
 }
 
 async function closeDevice() {
@@ -124,10 +126,10 @@ disconnect.addEventListener("click", async () => {
 
 flash.addEventListener("click", async () => {
   const action = mode();
-  if (!recovery || !confirm.checked || busy || (action !== "install" && !image)) return;
-  const label = { install: "Install COMODO", restore: "Restore LEGO firmware",
+  if (!recovery || !confirm.checked || busy || (!hosted(action) && !image)) return;
+  const label = { install: "Install COMODO", pybricks: "Install Pybricks", restore: "Restore LEGO firmware",
     custom: "Flash firmware" }[action];
-  const description = action === "install" ? label : `${label} using ${image.name}`;
+  const description = hosted(action) ? label : `${label} using ${image.name}`;
   if (!window.confirm(`${description} to the EV3’s internal flash?`)) return;
   busy = true;
   progress.hidden = false;
@@ -135,8 +137,8 @@ flash.addEventListener("click", async () => {
   lastPercent = -1;
   render();
   try {
-    if (action === "install") report("Downloading and checking COMODO firmware…");
-    const selected = action === "install" ? await downloadFirmware() : image;
+    if (hosted(action)) report("Downloading and checking EV3 firmware…");
+    const selected = hosted(action) ? await downloadFirmware(action) : image;
     await recovery.flash(selected.name, selected.bytes, (stage, completed, total) => {
       const percent = Math.floor(completed / total * 100);
       if (percent !== lastPercent || stage === "Rebooting EV3") {
