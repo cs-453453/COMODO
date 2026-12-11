@@ -5,13 +5,15 @@ import signal
 import socket
 import struct
 import time
+import uuid
 
 from dbus_next import Variant
 from dbus_next.aio import MessageBus
 from dbus_next.constants import BusType, PropertyAccess
 from dbus_next.service import ServiceInterface, dbus_property, method
 
-from lwp import ADVERTISING, CHARACTERISTIC, NAME, SERVICE, Hub
+from lwp import CHARACTERISTIC, CITY_HUB, MOVE_HUB, NAME, SERVICE, Hub, advertising
+import spike
 from nxt_wire import OUTPUT_ACK, output_command
 
 ROOT = "/org/comodo"
@@ -83,12 +85,13 @@ class Motors:
 
 
 class GattService(ServiceInterface):
-    def __init__(self):
+    def __init__(self, service):
         super().__init__("org.bluez.GattService1")
+        self.service = service
 
     @dbus_property(access=PropertyAccess.READ)
     def UUID(self) -> 's':
-        return SERVICE
+        return self.service
 
     @dbus_property(access=PropertyAccess.READ)
     def Primary(self) -> 'b':
@@ -96,14 +99,19 @@ class GattService(ServiceInterface):
 
 
 class Characteristic(ServiceInterface):
-    def __init__(self, hub, stop_motors):
+    def __init__(self, characteristic, flags, receive=None, subscribed=None, disconnected=None):
         super().__init__("org.bluez.GattCharacteristic1")
-        self.hub, self.stop_motors = hub, stop_motors
+        self.characteristic = characteristic
+        self.flags = flags
+        self.receive = receive
+        self.subscribed = subscribed
+        self.disconnected = disconnected
         self.notifying = False
+        self.generation = 0
 
     @dbus_property(access=PropertyAccess.READ)
     def UUID(self) -> 's':
-        return CHARACTERISTIC
+        return self.characteristic
 
     @dbus_property(access=PropertyAccess.READ)
     def Service(self) -> 'o':
@@ -111,7 +119,7 @@ class Characteristic(ServiceInterface):
 
     @dbus_property(access=PropertyAccess.READ)
     def Flags(self) -> 'as':
-        return ["write-without-response", "notify"]
+        return self.flags
 
     @dbus_property(access=PropertyAccess.READ)
     def Notifying(self) -> 'b':
@@ -121,33 +129,51 @@ class Characteristic(ServiceInterface):
         if self.notifying:
             self.emit_properties_changed({"Value": packet})
 
+    def notify_frame(self, packet):
+        for offset in range(0, len(packet), 20):
+            self.notify(packet[offset:offset + 20])
+
     @dbus_property(access=PropertyAccess.READ)
     def Value(self) -> 'ay':
         return b""
 
     @method()
     async def WriteValue(self, value: 'ay', options: 'a{sv}'):
-        if self.notifying and ("offset" not in options or options["offset"].value == 0):
-            for reply in await self.hub.receive(value):
-                self.notify(reply)
+        if self.receive and ("offset" not in options or options["offset"].value == 0):
+            await self.receive(value, options)
 
     @method()
     def StartNotify(self):
+        if "notify" not in self.flags:
+            return
         self.notifying = True
-        loop = asyncio.get_running_loop()
-        for index, packet in enumerate(self.hub.attached()):
-            loop.call_later(0.2 + 0.1 * index, self.notify, packet)
+        self.generation += 1
+        self.emit_properties_changed({"Notifying": True})
+        if self.subscribed:
+            loop = asyncio.get_running_loop()
+            generation = self.generation
+
+            def announce(packet):
+                if generation == self.generation:
+                    self.notify(packet)
+
+            for index, packet in enumerate(self.subscribed()):
+                loop.call_later(0.2 + 0.1 * index, announce, packet)
 
     @method()
     async def StopNotify(self):
-        self.notifying = False
-        await self.stop_motors()
+        if self.notifying:
+            self.notifying = False
+            self.generation += 1
+            self.emit_properties_changed({"Notifying": False})
+            if self.disconnected:
+                await self.disconnected()
 
 
 class Advertisement(ServiceInterface):
-    def __init__(self, name):
+    def __init__(self, name, service, data):
         super().__init__("org.bluez.LEAdvertisement1")
-        self.name = name
+        self.name, self.service, self.data = name, service, data
 
     @dbus_property(access=PropertyAccess.READ)
     def Type(self) -> 's':
@@ -155,11 +181,11 @@ class Advertisement(ServiceInterface):
 
     @dbus_property(access=PropertyAccess.READ)
     def ServiceUUIDs(self) -> 'as':
-        return [SERVICE]
+        return [self.service]
 
     @dbus_property(access=PropertyAccess.READ)
     def ManufacturerData(self) -> 'a{qv}':
-        return {0x0397: Variant("ay", ADVERTISING)}
+        return {0x0397: Variant("ay", self.data)}
 
     @dbus_property(access=PropertyAccess.READ)
     def LocalName(self) -> 's':
@@ -174,6 +200,7 @@ async def run(args):
     motors_by_endpoint = {}
     watchdogs = []
     bus = None
+    profile = None
     try:
         endpoints = [args.ev3_port, args.port_b_endpoint or args.ev3_port]
         for endpoint in dict.fromkeys(endpoints):
@@ -193,11 +220,55 @@ async def run(args):
         bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
         path = "/org/bluez/" + args.adapter
         adapter = bus.get_proxy_object("org.bluez", path, await bus.introspect("org.bluez", path))
-        bus.export(SERVICE_PATH, GattService())
-        bus.export(SERVICE_PATH + "/characteristic", Characteristic(Hub(update, args.name), stop_motors))
-        # Keep the advertisement outside the GATT application's object tree.
+        lock = asyncio.Lock()
+
+        if args.profile == "spike":
+            service = spike.SERVICE
+            data = advertising(0x81)
+            identity = uuid.uuid5(uuid.NAMESPACE_DNS, "comodo-" + args.name).bytes
+            profile = spike.Prime(args.name, identity, update, stop_motors)
+
+            async def disconnected():
+                async with lock:
+                    await profile.disconnect()
+
+            tx = Characteristic(spike.TX, ["notify"], disconnected=disconnected)
+            profile.emit = tx.notify_frame
+
+            async def receive(value, options):
+                generation = tx.generation
+                async with lock:
+                    if tx.notifying and generation == tx.generation:
+                        for reply in await profile.receive(value):
+                            tx.notify_frame(reply)
+
+            rx = Characteristic(spike.RX, ["write-without-response"], receive=receive)
+            bus.export(SERVICE_PATH + "/rx", rx)
+            bus.export(SERVICE_PATH + "/tx", tx)
+        else:
+            service = SERVICE
+            hub_type = MOVE_HUB if args.profile == "boost" else CITY_HUB
+            data = advertising(hub_type)
+            hub = Hub(update, args.name, hub_type)
+
+            async def disconnected():
+                async with lock:
+                    await stop_motors()
+
+            async def receive(value, options):
+                generation = characteristic.generation
+                async with lock:
+                    if characteristic.notifying and generation == characteristic.generation:
+                        for reply in await hub.receive(value):
+                            characteristic.notify(reply)
+
+            characteristic = Characteristic(CHARACTERISTIC, ["write-without-response", "notify"],
+                                            receive, hub.attached, disconnected)
+            bus.export(SERVICE_PATH + "/characteristic", characteristic)
+
+        bus.export(SERVICE_PATH, GattService(service))
         ad_path = "/org/comodo_advertisement"
-        bus.export(ad_path, Advertisement(args.name))
+        bus.export(ad_path, Advertisement(args.name, service, data))
         await adapter.get_interface(MANAGER).call_register_application(ROOT, {})
         await adapter.get_interface(AD_MANAGER).call_register_advertisement(ad_path, {})
         print("Advertising " + args.name, flush=True)
@@ -208,6 +279,8 @@ async def run(args):
     finally:
         if bus:
             bus.disconnect()
+        if profile is not None:
+            await profile.disconnect()
         for watchdog in watchdogs:
             watchdog.cancel()
         await asyncio.gather(*watchdogs, return_exceptions=True)
@@ -223,6 +296,7 @@ if __name__ == "__main__":
     target.add_argument("--ev3-port", type=int, metavar="LOCAL_SSH_FORWARD_PORT")
     parser.add_argument("--channel", type=int, default=1, help="NXT RFCOMM channel")
     parser.add_argument("--adapter", default="hci0", help="BlueZ adapter")
+    parser.add_argument("--profile", choices=("city", "boost", "spike"), default="city")
     parser.add_argument("--name", default=NAME, help="BLE name for this hub")
     parser.add_argument("--port-b-endpoint", type=int, help="alternate local SSH forward for hub port B")
     parser.add_argument("--motor-a", type=int, choices=range(4), default=0, help="physical output for hub A")
