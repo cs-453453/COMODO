@@ -1,0 +1,11 @@
+[Unit]
+Description=COMODO EV3 motor endpoint
+ConditionPathExists=/sys/class/tacho-motor
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/comodo/motors.py
+Restart=on-failure
+User=robot
+
+[Install]
+WantedBy=multi-user.target
