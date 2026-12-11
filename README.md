@@ -13,6 +13,14 @@ COMODO adds an experimental Powered Up motor bridge to the LEGO MINDSTORMS EV3 a
 
 App discovery, BLE registration, motor behavior on real bricks, and first boot of the EV3 image still require hardware validation. The City and BOOST profiles handle basic motor discovery and signed direct power. The SPIKE profile adds bounded Python text uploads. Sensor reporting, encoder feedback and app-driven firmware updates are outside these profiles. It uses a short motor lease, so sustained movement requires repeated commands. Some Powered Up controls send power only on change and will stop after a short pulse.
 
+## Direct USB flashing and stock recovery
+
+The [browser flasher](flasher/index.html) writes a bootloader-ready EV3 `.bin` to internal flash over USB using WebHID. Use desktop Chrome or Edge and an HTTPS or localhost origin. It can restore a stock LEGO EV3 image that you select locally. See the [LEGO firmware download and update instructions](https://education.lego.com/en-gb/product-resources/mindstorms-ev3/downloads/firmware-update/?domainredir=lego.com). For NXT, the page detects a SAM-BA USB device with WebUSB and links to the LEGO NXT 2.0 updater for restoration.
+
+**COMODO’s current EV3 build is an ev3dev microSD image.** There is no COMODO internal-flash image in this repository. The flasher rejects microSD images and requires a separate compatible EV3 `.bin`. Flashing can overwrite programs stored on the brick. Back them up first, keep the brick powered, and verify the firmware version after boot.
+
+Preview locally with `python3 -m http.server --bind 127.0.0.1 --directory flasher 8000`, then open [localhost:8000](http://localhost:8000). Run `node --test tests/flasher.test.mjs` for the simulated transfer checks. The bundled GitHub Actions workflow deploys only the static flasher to GitHub Pages when Pages uses **GitHub Actions** as its source.
+
 ## EV3 microSD
 
 1. Get the **ev3dev Stretch EV3 generic** image from the [ev3dev downloads page](https://www.ev3dev.org/downloads/) and extract the ZIP. Use the extracted raw image as the base.
