@@ -1,15 +1,15 @@
 # COMODO for MINDSTORMS
 
-COMODO adds an experimental Powered Up motor bridge to the LEGO MINDSTORMS EV3 and NXT. The EV3 build layers a motor service onto an ev3dev microSD image. The NXT uses its existing firmware and Bluetooth Classic connection. Both use a Linux companion to advertise a two-port Powered Up City Hub profile over BLE.
+COMODO adds an experimental Powered Up motor bridge to the LEGO MINDSTORMS EV3 and NXT. The EV3 build layers a motor service onto an ev3dev microSD image. The EV3 can control its own motors and bridge multiple NXTs over Bluetooth Classic while running from the card. A Linux companion advertises a two-port Powered Up City Hub profile over BLE. Each advertised port can map to a different brick.
 
 | App or workflow | EV3 | NXT |
 | --- | --- | --- |
-| Powered Up | Experimental two-motor profile through the Linux companion | Same bridge over NXT Bluetooth Classic |
+| Powered Up | Experimental two-motor profile through the Linux companion | Same bridge through the EV3 or directly through the companion |
 | MINDSTORMS EV3 Home, EV3 Lab, EV3 Programming, EV3 Classroom | Use the official EV3 firmware by booting with the card removed. App and firmware versions must match. | LEGO documents limited NXT support in EV3 Lab. |
 | MINDSTORMS NXT 2.0 / NXT-G | Unsupported | Use the official NXT software and firmware. |
 | Robot Inventor, SPIKE, BOOST and Control+ workflows | Outside the implemented profile | Outside the implemented profile |
 
-App discovery, BLE registration, motor behavior on real bricks, and first boot of the EV3 image still require hardware validation. The bridge handles hub-property queries, basic motor attachment announcements, and signed direct-power commands. It has no sensor reporting, encoder feedback, program upload, firmware updates, or set-specific profiles. It uses a short motor lease, so sustained movement requires repeated commands. Some Powered Up controls send power only on change and will stop after a short pulse.
+App discovery, BLE registration, motor behavior on real bricks, and first boot of the EV3 image still require hardware validation. The bridge handles hub-property queries, basic motor attachment announcements, power-mode discovery, and signed direct-power commands. It has no sensor reporting, encoder feedback, program upload, firmware updates, or set-specific profiles. It uses a short motor lease, so sustained movement requires repeated commands. Some Powered Up controls send power only on change and will stop after a short pulse.
 
 ## EV3 microSD
 
@@ -31,20 +31,49 @@ App discovery, BLE registration, motor behavior on real bricks, and first boot o
 
 To apply the same firmware overlay to an existing ev3dev Stretch card, mount its root partition on Linux and run `sudo ./ev3/install-overlay.sh /path/to/mounted/root`. To return to the EV3's internal firmware, shut down the brick and remove the card.
 
+## Pair multiple NXTs with the EV3
+
+Boot COMODO from microSD. Enable Bluetooth and pair each NXT with the **EV3** using Brickman. Record the Bluetooth address of each paired brick. On the EV3, create `/etc/comodo/nxts.json` with one entry per brick. Use distinct ports and replace the example addresses.
+
+```json
+[
+  {"port": 16231, "address": "AA:BB:CC:DD:EE:01"},
+  {"port": 16232, "address": "AA:BB:CC:DD:EE:02", "channel": 1}
+]
+```
+
+Restart the router with `sudo systemctl restart comodo` and check `journalctl -u comodo -b`. The EV3's own endpoint is always port 16230. Each NXT gets a separate loopback TCP endpoint. The EV3 opens the Bluetooth link when it receives the first command for that NXT. An unavailable NXT does not block the other endpoints.
+
+Forward the ports you need to the companion. For two NXTs and the EV3:
+
+```sh
+ssh -NT -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:16230:127.0.0.1:16230 \
+  -L 127.0.0.1:16231:127.0.0.1:16231 \
+  -L 127.0.0.1:16232:127.0.0.1:16232 robot@ev3dev.local
+```
+
+For local EV3 programs, the endpoint protocol is a TCP connection to the selected loopback port. Send a line in the form `<output-number> <signed-power>\n` and read `OK\n` or `ERR\n`. Outputs are numbered from 0 (A) and are limited to A–D on the EV3 and A–C on an NXT. Power ranges from -100 to 100. Each endpoint accepts one controller at a time. Refresh each moving output within 750 ms, send power 0 to stop it, and close the connection when finished. The router also stops its outputs when the controller disconnects. An EV3 program can run alongside the router if it uses different motor outputs.
+
 ## Linux companion
 
-Use a Linux machine with BlueZ, Python 3.8 or later, and a Bluetooth adapter that supports BLE peripheral advertising. For the NXT, also use an adapter with Bluetooth Classic RFCOMM support and pair the NXT with the companion using the Linux Bluetooth settings. The NXT has no microSD slot or boot path, and the bridge needs no firmware flash.
+Use a Linux machine with BlueZ, Python 3.8 or later, and a Bluetooth adapter that supports BLE peripheral advertising. For direct NXT mode, use an adapter with Bluetooth Classic RFCOMM support and pair the NXT with the companion using the Linux Bluetooth settings. With EV3 routing, pair the NXTs with the EV3 instead. The NXT has no microSD slot or boot path, and the bridge needs no firmware flash.
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 # EV3, with the SSH tunnel already running
 .venv/bin/python gateway.py --ev3-port 16230
-# Or NXT, using the paired brick address
+# Both hub outputs go to the first NXT through the EV3
+.venv/bin/python gateway.py --ev3-port 16231 --name COMODO-NXT1
+# Hub A goes to EV3 output A, hub B to the second NXT's output A
+.venv/bin/python gateway.py --ev3-port 16230 --motor-a 0 \
+  --port-b-endpoint 16232 --motor-b 0 --name COMODO-MIX
+# Or connect the companion directly to a paired NXT
 .venv/bin/python gateway.py --nxt AA:BB:CC:DD:EE:FF
 ```
 
-Use `--adapter hci1` if needed. For NXT, `--channel` defaults to RFCOMM channel 1. Run one target at a time. Open Powered Up and try finding the advertised `COMODO` hub without installing any firmware update. Start with an unloaded motor on output A and low power. The BLE peripheral accepts nearby connections without pairing, so start it only during a test and stop it with Ctrl+C when done. The motor lease and NXT tachometer limit reduce motion after connection loss. Keep the mechanism clear during tests and disconnect motor power if a motor fails to stop.
+Use `--adapter hci1` if needed. For NXT, `--channel` defaults to RFCOMM channel 1. Each Powered Up session sees one two-port profile. You can map those two ports across bricks as shown above. A second profile can use another BLE adapter and distinct TCP endpoints. Routing on the EV3 itself does not have the profile’s two-port limit. Open Powered Up and try finding the advertised `COMODO` hub without installing any firmware update. Start with an unloaded motor on output A and low power. The BLE peripheral accepts nearby connections without pairing, so start it only during a test and stop it with Ctrl+C when done. The motor lease and NXT tachometer limit reduce motion after connection loss. Keep the mechanism clear during tests and disconnect motor power if a motor fails to stop.
 
 ## Verification
 
@@ -52,6 +81,6 @@ Use `--adapter hci1` if needed. For NXT, `--channel` defaults to RFCOMM channel 
 python3 -m unittest discover -s tests -v
 ```
 
-Host tests exercise LWP3 packet handling and the EV3 endpoint with a simulated motor. For hardware acceptance, verify that the EV3 boots from the card and reverts to its stock firmware after removal, then exercise discovery, low-power motion in both directions, and stopping on disconnect on each brick. Record the exact app, phone OS, BlueZ version and brick firmware before marking an app supported.
+Host tests exercise LWP3 discovery and power commands, the EV3 endpoint with a simulated motor, and independent routing and disconnect cleanup across two simulated NXT links and the EV3. For hardware acceptance, verify that the EV3 boots from the card and reverts to its stock firmware after removal, then exercise discovery, low-power motion in both directions, and stopping on disconnect on each brick. With the EV3 and two NXTs connected, turn one NXT off and confirm that local EV3 and other NXT commands still work. Record the exact app, phone OS, BlueZ version and brick firmware before marking an app supported.
 
 Protocol and hardware references are the [LEGO Wireless Protocol](https://lego.github.io/lego-ble-wireless-protocol-docs/), [LEGO's EV3/NXT compatibility notes](https://education.lego.com/en-gb/product-resources/mindstorms-ev3/teacher-resources/nxt-compatibility/), [LEGO's EV3 app downloads](https://education.lego.com/en-us/downloads/mindstorms-ev3/software/) and the [LEGO NXT Hardware Developer Kit](https://www.csd.uoc.gr/~hy428/reading/lego_nxt_hw_dev_kit.pdf).

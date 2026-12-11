@@ -1,9 +1,10 @@
 [Unit]
-Description=COMODO EV3 motor endpoint
+Description=COMODO EV3 and NXT router
 ConditionPathExists=/sys/class/tacho-motor
 
 [Service]
-ExecStart=/usr/bin/python3 /opt/comodo/motors.py
+WorkingDirectory=/opt/comodo
+ExecStart=/usr/bin/python3 -m ev3.router
 Restart=on-failure
 User=robot
 

@@ -12,6 +12,7 @@ from dbus_next.constants import BusType, PropertyAccess
 from dbus_next.service import ServiceInterface, dbus_property, method
 
 from lwp import ADVERTISING, CHARACTERISTIC, NAME, SERVICE, Hub
+from nxt_wire import OUTPUT_ACK, output_command
 
 ROOT = "/org/comodo"
 SERVICE_PATH = ROOT + "/service"
@@ -19,7 +20,7 @@ MANAGER = "org.bluez.GattManager1"
 AD_MANAGER = "org.bluez.LEAdvertisingManager1"
 
 
-async def connect(args):
+async def connect(args, port):
     if args.nxt:
         sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
         sock.setblocking(False)
@@ -31,7 +32,7 @@ async def connect(args):
         except BaseException:
             sock.close()
             raise
-    return await asyncio.open_connection("127.0.0.1", args.ev3_port)
+    return await asyncio.open_connection("127.0.0.1", port)
 
 
 class Motors:
@@ -42,13 +43,10 @@ class Motors:
 
     async def send(self, port, power):
         if self.nxt:
-            # Finite rotation gives the brick a local limit even if RFCOMM drops.
-            payload = struct.pack("<BBBbBBBBI", 0, 4, port, power, 3 if power else 2,
-                                  0, 0, 0x20 if power else 0, 90 if power else 0)
-            self.writer.write(struct.pack("<H", len(payload)) + payload)
+            self.writer.write(output_command(port, power))
             await self.writer.drain()
             size, = struct.unpack("<H", await self.reader.readexactly(2))
-            if size != 3 or await self.reader.readexactly(size) != b"\x02\x04\0":
+            if size != len(OUTPUT_ACK) or await self.reader.readexactly(size) != OUTPUT_ACK:
                 raise OSError("NXT rejected motor command")
         else:
             self.writer.write("{} {}\n".format(port, power).encode())
@@ -98,9 +96,9 @@ class GattService(ServiceInterface):
 
 
 class Characteristic(ServiceInterface):
-    def __init__(self, hub, motors):
+    def __init__(self, hub, stop_motors):
         super().__init__("org.bluez.GattCharacteristic1")
-        self.hub, self.motors = hub, motors
+        self.hub, self.stop_motors = hub, stop_motors
         self.notifying = False
 
     @dbus_property(access=PropertyAccess.READ)
@@ -143,12 +141,13 @@ class Characteristic(ServiceInterface):
     @method()
     async def StopNotify(self):
         self.notifying = False
-        await self.motors.expire(all_ports=True)
+        await self.stop_motors()
 
 
 class Advertisement(ServiceInterface):
-    def __init__(self):
+    def __init__(self, name):
         super().__init__("org.bluez.LEAdvertisement1")
+        self.name = name
 
     @dbus_property(access=PropertyAccess.READ)
     def Type(self) -> 's':
@@ -164,7 +163,7 @@ class Advertisement(ServiceInterface):
 
     @dbus_property(access=PropertyAccess.READ)
     def LocalName(self) -> 's':
-        return NAME
+        return self.name
 
     @method()
     def Release(self):
@@ -172,22 +171,36 @@ class Advertisement(ServiceInterface):
 
 
 async def run(args):
-    reader, writer = await connect(args)
-    motors = Motors(reader, writer, bool(args.nxt))
-    watchdog = asyncio.create_task(motors.watchdog())
+    motors_by_endpoint = {}
+    watchdogs = []
     bus = None
     try:
+        endpoints = [args.ev3_port, args.port_b_endpoint or args.ev3_port]
+        for endpoint in dict.fromkeys(endpoints):
+            reader, writer = await connect(args, endpoint)
+            motors = Motors(reader, writer, bool(args.nxt))
+            motors_by_endpoint[endpoint] = motors
+            watchdogs.append(asyncio.create_task(motors.watchdog()))
+
+        async def update(port, power):
+            physical_port = (args.motor_a, args.motor_b)[port]
+            await motors_by_endpoint[endpoints[port]].update(physical_port, power)
+
+        async def stop_motors():
+            await asyncio.gather(*(motor.expire(all_ports=True)
+                                   for motor in motors_by_endpoint.values()))
+
         bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
         path = "/org/bluez/" + args.adapter
         adapter = bus.get_proxy_object("org.bluez", path, await bus.introspect("org.bluez", path))
         bus.export(SERVICE_PATH, GattService())
-        bus.export(SERVICE_PATH + "/characteristic", Characteristic(Hub(motors.update), motors))
+        bus.export(SERVICE_PATH + "/characteristic", Characteristic(Hub(update, args.name), stop_motors))
         # Keep the advertisement outside the GATT application's object tree.
         ad_path = "/org/comodo_advertisement"
-        bus.export(ad_path, Advertisement())
+        bus.export(ad_path, Advertisement(args.name))
         await adapter.get_interface(MANAGER).call_register_application(ROOT, {})
         await adapter.get_interface(AD_MANAGER).call_register_advertisement(ad_path, {})
-        print("Advertising " + NAME, flush=True)
+        print("Advertising " + args.name, flush=True)
         stop = asyncio.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
             asyncio.get_running_loop().add_signal_handler(sig, stop.set)
@@ -195,10 +208,12 @@ async def run(args):
     finally:
         if bus:
             bus.disconnect()
-        watchdog.cancel()
-        await asyncio.gather(watchdog, return_exceptions=True)
-        await motors.expire(all_ports=True)
-        writer.close()
+        for watchdog in watchdogs:
+            watchdog.cancel()
+        await asyncio.gather(*watchdogs, return_exceptions=True)
+        for motor in motors_by_endpoint.values():
+            await motor.expire(all_ports=True)
+            motor.writer.close()
 
 
 if __name__ == "__main__":
@@ -208,4 +223,15 @@ if __name__ == "__main__":
     target.add_argument("--ev3-port", type=int, metavar="LOCAL_SSH_FORWARD_PORT")
     parser.add_argument("--channel", type=int, default=1, help="NXT RFCOMM channel")
     parser.add_argument("--adapter", default="hci0", help="BlueZ adapter")
-    asyncio.run(run(parser.parse_args()))
+    parser.add_argument("--name", default=NAME, help="BLE name for this hub")
+    parser.add_argument("--port-b-endpoint", type=int, help="alternate local SSH forward for hub port B")
+    parser.add_argument("--motor-a", type=int, choices=range(4), default=0, help="physical output for hub A")
+    parser.add_argument("--motor-b", type=int, choices=range(4), default=1, help="physical output for hub B")
+    args = parser.parse_args()
+    if args.nxt and (args.port_b_endpoint or 3 in (args.motor_a, args.motor_b)):
+        parser.error("direct NXT mode supports only physical outputs 0 through 2")
+    if args.port_b_endpoint in (None, args.ev3_port) and args.motor_a == args.motor_b:
+        parser.error("each hub output must map to a different physical output")
+    if not 1 <= len(args.name.encode()) <= 14:
+        parser.error("BLE name must occupy between 1 and 14 UTF-8 bytes")
+    asyncio.run(run(args))

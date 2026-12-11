@@ -12,8 +12,9 @@ def frame(kind, payload):
 
 
 class Hub:
-    def __init__(self, motor):
+    def __init__(self, motor, name=NAME):
         self.motor = motor
+        self.name = name
 
     def attached(self):
         return [
@@ -28,7 +29,7 @@ class Hub:
         kind = packet[2]
         if kind == 1 and len(packet) == 5 and packet[4] in (2, 5):
             properties = {
-                1: NAME.encode(),
+                1: self.name.encode(),
                 2: b"\0",
                 3: bytes.fromhex("00 00 00 10"),
                 4: bytes.fromhex("00 00 00 10"),
@@ -41,6 +42,24 @@ class Hub:
             if prop in properties:
                 return [frame(1, bytes((prop, 6)) + properties[prop])]
             return []
+
+        if kind == 0x21 and len(packet) == 5 and packet[3] < 2 and packet[4] == 1:
+            # One output-only mode, with mode 0 present in the output bit mask.
+            return [frame(0x43, packet[3:] + struct.pack("<BBHH", 1, 1, 0, 1))]
+
+        if kind == 0x22 and len(packet) == 6 and packet[3] < 2 and packet[4] == 0:
+            percent_range = struct.pack("<ff", -100, 100)
+            info = {
+                0: b"POWER",
+                1: percent_range,
+                2: percent_range,
+                3: percent_range,
+                4: b"PCT",
+                5: b"\x00\x08",
+                0x80: b"\x01\x00\x03\x00",
+            }
+            if packet[5] in info:
+                return [frame(0x44, packet[3:] + info[packet[5]])]
 
         if kind == 0x81 and len(packet) >= 6:
             port, flags, command = packet[3:6]
